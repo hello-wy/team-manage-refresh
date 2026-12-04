@@ -46,7 +46,7 @@
                 <small class="account-pool-hint">首次导入且凭据齐全时登录一次获取姓名与订阅信息，开启更换 2FA 时复用本次登录。不会定时补姓名。</small>
                 <small id="accountPoolAutoRotateHint" class="account-pool-hint">新增或恢复的账号在后台更换 2FA 并保存新密钥，可在「更多操作 → 2FA 记录」查看进度；补姓名失败不影响更换。已有账号跳过；如需更新已有凭据，请取消勾选。</small>
                 <label class="account-pool-auto-rotate" for="accountPoolAutoCpa">
-                    <input id="accountPoolAutoCpa" type="checkbox" aria-describedby="accountPoolAutoCpaHint">
+                    <input id="accountPoolAutoCpa" type="checkbox" checked aria-describedby="accountPoolAutoCpaHint">
                     <span>自动导入 CPA</span>
                 </label>
                 <small id="accountPoolAutoCpaHint" class="account-pool-hint">加入号池后，将本次新增或恢复的账号提交到 CPA 导出队列。</small>
@@ -329,7 +329,7 @@
 <script src="/static/js/quota.js?v=20260925-1"></script>
 <script src="/static/js/account-pool-credential-editor.js?v=20261015-owner-create"></script>
 <script src="/static/js/cpa-export.js?v=20261128-pool-bps"></script>
-<script src="/static/js/account-pool.js?v=20261204-import-cpa"></script>
+<script src="/static/js/account-pool.js?v=20261204-import-cpa-default"></script>
 <script src="/static/js/account-pool-proxy.js?v=20261122-1"></script>
 <script src="/static/js/account-pool-quota.js?v=20261024-liveness-refresh"></script>
 <script src="/static/js/account-pool-workspace.js?v=20260927-owner-actions"></script>

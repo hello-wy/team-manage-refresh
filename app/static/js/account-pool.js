@@ -592,7 +592,7 @@ async function submitAccountPoolForm(event) {
             issues.forEach(message => showToast(message, 'warning'));
         }
         input.value = '';
-        cpaToggle.checked = false;
+        cpaToggle.checked = cpaToggle.defaultChecked;
         closeAccountPoolImport();
         [...(payload.added || []), ...(payload.restored || []), ...(payload.updated || [])]
             .forEach(email => window.accountPoolCredentialStore.clear(email));

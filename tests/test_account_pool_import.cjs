@@ -12,7 +12,7 @@ function runtime() {
         ['accountPoolEmails', {value: 'new@example.com----password----SECRET'}],
         ['accountPoolSubmitBtn', {disabled: false}],
         ['accountPoolAutoRotate', {checked: true}],
-        ['accountPoolAutoCpa', {checked: false}],
+        ['accountPoolAutoCpa', {checked: true, defaultChecked: true}],
         ['accountPoolBatchProgress', {hidden: true, textContent: ''}],
     ]);
     const dialog = {open: true, close() {this.open = false;}};
@@ -48,7 +48,7 @@ for (const checked of [true, false]) {
         await context.submitAccountPoolForm({preventDefault() {}});
         assert.equal(posted.rotate_2fa, checked);
         assert.equal(posted.auto_export_cpa, checked);
-        assert.equal(cpaToggle.checked, false);
+        assert.equal(cpaToggle.checked, true);
         assert.equal(cpaToggle.disabled, false);
         assert.equal(elements.get('accountPoolEmails').value, '');
         assert.equal(elements.get('accountPoolSubmitBtn').disabled, false);
