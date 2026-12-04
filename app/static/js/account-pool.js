@@ -553,6 +553,16 @@ function renderAccountPoolHistory(content, histories) {
     if (window.lucide) lucide.createIcons();
 }
 
+function showAccountPoolImportCpaResult(payload) {
+    if (payload.cpa_error) {
+        showToast(payload.cpa_error, 'warning');
+    } else if (payload.cpa_queued > 0) {
+        showToast(`已提交 ${payload.cpa_queued} 个 CPA 导出任务，可在号池列表查看进度`, 'success');
+    } else if (payload.cpa_queued === 0) {
+        showToast('本次没有新增或恢复的账号，无需提交 CPA 导出任务', 'info');
+    }
+}
+
 async function submitAccountPoolForm(event) {
     event.preventDefault();
     const input = document.getElementById('accountPoolEmails');
@@ -560,19 +570,19 @@ async function submitAccountPoolForm(event) {
     if (button.disabled) return;
     const content = input.value.trim();
     const rotationToggle = document.getElementById('accountPoolAutoRotate');
-    const rotate2fa = rotationToggle.checked;
+    const cpaToggle = document.getElementById('accountPoolAutoCpa');
     if (!content) return showToast('请先输入邮箱', 'warning');
-    button.disabled = true;
-    input.disabled = true;
-    rotationToggle.disabled = true;
+    const controls = [button, input, rotationToggle, cpaToggle];
+    controls.forEach(control => {control.disabled = true;});
     try {
         const response = await fetch('/admin/account-pool', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({content, rotate_2fa: rotate2fa})
+            body: JSON.stringify({content, rotate_2fa: rotationToggle.checked, auto_export_cpa: cpaToggle.checked})
         });
         const payload = await response.json();
         if (!response.ok || !payload.success) throw new Error(payload.message || payload.error || '添加失败');
         showToast(payload.message, 'success');
+        showAccountPoolImportCpaResult(payload);
         const profiles = payload.profiles;
         if (profiles) {
             const issues = [
@@ -582,6 +592,7 @@ async function submitAccountPoolForm(event) {
             issues.forEach(message => showToast(message, 'warning'));
         }
         input.value = '';
+        cpaToggle.checked = false;
         closeAccountPoolImport();
         [...(payload.added || []), ...(payload.restored || []), ...(payload.updated || [])]
             .forEach(email => window.accountPoolCredentialStore.clear(email));
@@ -598,9 +609,7 @@ async function submitAccountPoolForm(event) {
     } catch (error) {
         showToast(error.message || '添加失败', 'error');
     } finally {
-        button.disabled = false;
-        input.disabled = false;
-        rotationToggle.disabled = false;
+        controls.forEach(control => {control.disabled = false;});
     }
 }
 

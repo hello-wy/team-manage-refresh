@@ -266,6 +266,7 @@ class AccountPoolAddRequest(BaseModel):
     emails: List[str] = Field(default_factory=list, description="邮箱列表")
     content: str = Field("", description="换行分隔的邮箱文本")
     rotate_2fa: bool = Field(False, description="新增或恢复账号后立即更换 2FA")
+    auto_export_cpa: bool = Field(False, description="将新增或恢复的账号自动导出到 CPA")
 
 
 class AccountPoolAutomaticLoginRequest(BaseModel):
@@ -644,6 +645,12 @@ async def add_account_pool_emails(
     result = await importer.complete(
         db, result, background_tasks=background_tasks, rotate_2fa=payload.rotate_2fa,
     )
+    if result["success"] and payload.auto_export_cpa:
+        from app.routes.cpa_export import get_cpa_service, get_pool_export_service
+        from app.services.account_pool_import import enqueue_import_cpa
+
+        cpa = get_pool_export_service(get_cpa_service())
+        result = await enqueue_import_cpa(db, result, background_tasks=background_tasks, service=cpa)
     return JSONResponse(status_code=200 if result["success"] else 400, content=result,
                         headers={"Cache-Control": "no-store"})
 

@@ -12,6 +12,7 @@ function runtime() {
         ['accountPoolEmails', {value: 'new@example.com----password----SECRET'}],
         ['accountPoolSubmitBtn', {disabled: false}],
         ['accountPoolAutoRotate', {checked: true}],
+        ['accountPoolAutoCpa', {checked: false}],
         ['accountPoolBatchProgress', {hidden: true, textContent: ''}],
     ]);
     const dialog = {open: true, close() {this.open = false;}};
@@ -33,16 +34,22 @@ function runtime() {
 }
 
 for (const checked of [true, false]) {
-    test(`import sends automatic rotation preference: ${checked}`, async () => {
+    test(`import sends automatic rotation and CPA preferences: ${checked}`, async () => {
         const {context, elements, dialog} = runtime();
         elements.get('accountPoolAutoRotate').checked = checked;
+        const cpaToggle = elements.get('accountPoolAutoCpa');
+        cpaToggle.checked = checked;
         let posted;
         context.fetch = async (url, options) => {
+            assert.equal(cpaToggle.disabled, true);
             posted = JSON.parse(options.body);
             return {ok: true, json: async () => ({success: true, added: ['new@example.com'], message: '已加入'})};
         };
         await context.submitAccountPoolForm({preventDefault() {}});
         assert.equal(posted.rotate_2fa, checked);
+        assert.equal(posted.auto_export_cpa, checked);
+        assert.equal(cpaToggle.checked, false);
+        assert.equal(cpaToggle.disabled, false);
         assert.equal(elements.get('accountPoolEmails').value, '');
         assert.equal(elements.get('accountPoolSubmitBtn').disabled, false);
         assert.equal(dialog.open, false);
@@ -51,12 +58,24 @@ for (const checked of [true, false]) {
 
 test('failed import keeps the dialog and pasted accounts for correction', async () => {
     const {context, elements, dialog, toasts} = runtime();
+    elements.get('accountPoolAutoCpa').checked = true;
     context.fetch = async () => ({ok: false, json: async () => ({success: false, error: '账号格式错误'})});
     await context.submitAccountPoolForm({preventDefault() {}});
     assert.equal(dialog.open, true);
     assert.equal(elements.get('accountPoolEmails').value, 'new@example.com----password----SECRET');
     assert.equal(elements.get('accountPoolSubmitBtn').disabled, false);
+    assert.equal(elements.get('accountPoolAutoCpa').checked, true);
     assert.ok(toasts.some(([message]) => message === '账号格式错误'));
+});
+
+test('CPA queue failure is shown separately from successful import', async () => {
+    const {context, dialog, toasts} = runtime();
+    const failure = '账号已加入号池，但 CPA 导出任务创建失败';
+    context.fetch = async () => ({ok: true, json: async () => ({success: true,
+        message: '已加入', cpa_error: failure})});
+    await context.submitAccountPoolForm({preventDefault() {}});
+    assert.equal(dialog.open, false);
+    assert.deepEqual(toasts, [['已加入', 'success'], [failure, 'warning']]);
 });
 
 test('opening and cancelling import restores focus and preserves the draft', () => {

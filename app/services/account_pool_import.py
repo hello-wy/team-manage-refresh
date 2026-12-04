@@ -1,4 +1,4 @@
-"""Populate names only as part of importing new or restored pool accounts."""
+"""Complete profile and background work for imported pool accounts."""
 import logging
 
 from sqlalchemy import select
@@ -8,6 +8,24 @@ from app.models import AccountPoolEntry
 logger = logging.getLogger(__name__)
 
 
+def imported_account_emails(result):
+    return [*result.get("added", []), *result.get("restored", [])]
+
+
+async def enqueue_import_cpa(db, result, *, background_tasks, service):
+    emails = imported_account_emails(result)
+    if not emails:
+        return {**result, "cpa_queued": 0}
+    try:
+        jobs = await service.enqueue_import(db, emails)
+    except Exception:
+        await db.rollback()
+        logger.exception("账号已加入号池，但 CPA 导出任务创建失败")
+        return {**result, "cpa_error": "账号已加入号池，但 CPA 导出任务创建失败，请检查服务端日志"}
+    background_tasks.add_task(service.run_batch, [job["id"] for job in jobs])
+    return {**result, "cpa_queued": len(jobs)}
+
+
 class AccountPoolImportService:
     def __init__(self, authorization, rotations, save_name):
         self._authorization = authorization
@@ -15,9 +33,9 @@ class AccountPoolImportService:
         self._save_name = save_name
 
     async def complete(self, db, result, *, background_tasks, rotate_2fa):
-        emails = [*result.get("added", []), *result.get("restored", [])]
         if not result["success"]:
             return result
+        emails = imported_account_emails(result)
         if not rotate_2fa:
             profiles = await self._populate_names(db, emails)
             return {**result, "profiles": profiles}

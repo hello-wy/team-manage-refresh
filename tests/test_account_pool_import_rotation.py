@@ -8,12 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.database import Base
+from app.cpa_export_model import CpaExportJob
 from app.models import AccountPoolEntry, AccountPoolTotpJob
 from app.routes.admin import AccountPoolAddRequest, add_account_pool_emails
 from app.services.account_pool_batch import AccountPoolBatchService
 from app.services.account_pool_credentials import account_pool_credential_service
 from app.services.account_pool_profile import save_import_account_name
 from app.services.account_pool_totp import AccountPoolTotpError, AccountPoolTotpService
+from app.services.cpa_export import AccountPoolCpaExportService
 from app.services.encryption import encryption_service
 from app.utils.time_utils import get_now
 
@@ -44,11 +46,11 @@ class AccountPoolImportRotationTests(unittest.IsolatedAsyncioTestCase):
         self.auth_patch.stop()
         await self.engine.dispose()
 
-    async def add(self, content, rotate=True):
+    async def add(self, content, rotate=True, *, auto_export_cpa=False):
         tasks = BackgroundTasks()
         async with self.sessions() as session:
             response = await add_account_pool_emails(
-                AccountPoolAddRequest(content=content, rotate_2fa=rotate), tasks,
+                AccountPoolAddRequest(content=content, rotate_2fa=rotate, auto_export_cpa=auto_export_cpa), tasks,
                 db=session, current_user={'username': 'admin'},
             )
         return response.status_code, json.loads(response.body), tasks
@@ -84,6 +86,52 @@ class AccountPoolImportRotationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.totp.rotate.await_count, 2)
         self.assertTrue(all(call.kwargs['populate_name'] for call in self.totp.rotate.await_args_list))
         self.assertTrue(all(job.status == 'completed' for job in await self.jobs()))
+
+    async def test_auto_cpa_queues_new_and_restored_accounts_after_rotation(self):
+        async with self.sessions() as session:
+            session.add_all([
+                AccountPoolEntry(email='existing@example.com'),
+                AccountPoolEntry(email='restored@example.com', deleted_at=get_now()),
+            ])
+            await session.commit()
+
+        async def check_rotation_completed(job_ids):
+            self.assertEqual(set(job_ids), queued_ids)
+            self.assertTrue(all(job.status == 'completed' for job in await self.jobs()))
+
+        exporter = AccountPoolCpaExportService(self.sessions, self.authorization, cpa=None)
+        run_batch = AsyncMock(side_effect=check_rotation_completed)
+        with (patch('app.routes.cpa_export.get_pool_export_service', return_value=exporter),
+              patch.object(exporter, 'run_batch', run_batch)):
+            content = '\n'.join(map(record, ['new@example.com', 'restored@example.com', 'existing@example.com']))
+            status, result, tasks = await self.add(content, auto_export_cpa=True)
+            _, repeated, repeated_tasks = await self.add(content, auto_export_cpa=True)
+
+        self.assertEqual(status, 200)
+        self.assertEqual(result['cpa_queued'], 2)
+        self.assertEqual(repeated['cpa_queued'], 0)
+        self.assertEqual(repeated_tasks.tasks, [])
+        async with self.sessions() as session:
+            jobs = (await session.execute(select(CpaExportJob.id, AccountPoolEntry.email).join(
+                AccountPoolEntry, CpaExportJob.account_pool_id == AccountPoolEntry.id,
+            ))).all()
+        self.assertCountEqual([email for _, email in jobs], ['new@example.com', 'restored@example.com'])
+        queued_ids = {job_id for job_id, _ in jobs}
+        await tasks()
+        run_batch.assert_awaited_once()
+
+    async def test_auto_cpa_enqueue_failure_preserves_committed_import(self):
+        exporter = SimpleNamespace(enqueue_import=AsyncMock(side_effect=RuntimeError('queue unavailable')))
+        with (patch('app.routes.cpa_export.get_pool_export_service', return_value=exporter),
+              self.assertLogs('app.services.account_pool_import', level='ERROR')):
+            status, result, tasks = await self.add('new@example.com', rotate=False, auto_export_cpa=True)
+        self.assertEqual(status, 200)
+        self.assertTrue(result['success'])
+        self.assertIn('CPA 导出任务创建失败', result['cpa_error'])
+        self.assertEqual(tasks.tasks, [])
+        async with self.sessions() as session:
+            email = (await session.execute(select(AccountPoolEntry.email))).scalar_one()
+        self.assertEqual(email, 'new@example.com')
 
     async def test_repeat_import_does_not_rotate_existing_account_again(self):
         await self.add(record('new@example.com'))
@@ -155,9 +203,11 @@ class AccountPoolImportRotationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_opt_out_and_api_default_only_add_accounts(self):
         self.assertFalse(AccountPoolAddRequest().rotate_2fa)
+        self.assertFalse(AccountPoolAddRequest().auto_export_cpa)
         _, result, tasks = await self.add(record('new@example.com'), rotate=False)
         self.assertTrue(result['success'])
         self.assertNotIn('rotation', result)
+        self.assertNotIn('cpa_queued', result)
         self.assertEqual(len(result['profiles']['failed']), 1)
         self.assertEqual(tasks.tasks, [])
         self.assertEqual(await self.jobs(), [])

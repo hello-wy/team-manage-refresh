@@ -3,9 +3,9 @@ from sqlalchemy import func, select
 
 from app.cpa_export_model import CpaExportJob
 from app.models import AccountPoolEntry
-from app.services.bps_authorization import login_for_bps_export
 from app.services.account_pool_batch import AccountPoolBatchService, batch_export_targets
 from app.services.account_pool_export_job import AccountPoolExportJobService
+from app.services.bps_authorization import login_for_bps_export
 
 
 class TeamCpaExportService:
@@ -28,6 +28,18 @@ class AccountPoolCpaExportService(AccountPoolExportJobService):
 
     async def enqueue_batch(self, session, ids):
         entries = await AccountPoolBatchService.entries(session, list(dict.fromkeys(ids)))
+        return await self._enqueue_entries(session, entries)
+
+    async def enqueue_import(self, session, emails):
+        rows = (await session.execute(select(AccountPoolEntry).where(
+            AccountPoolEntry.email.in_(emails), AccountPoolEntry.deleted_at.is_(None),
+        ))).scalars().all()
+        by_email = {entry.email: entry for entry in rows}
+        if len(by_email) != len(emails):
+            raise ValueError("部分导入账号已从号池移除")
+        return await self._enqueue_entries(session, [by_email[email] for email in emails])
+
+    async def _enqueue_entries(self, session, entries):
         targets = await batch_export_targets(session, entries)
         jobs = [CpaExportJob(account_pool_id=entry.id, workspace_id=workspace_id, status="pending")
                 for entry, workspace_id in targets]
